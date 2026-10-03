@@ -1,0 +1,73 @@
+name: Zbuduj Welldone na iPhone
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: welldone-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Testy i plik IPA do podpisania
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Pobierz projekt
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Przygotuj źródła z folderów lub paczki ZIP
+        run: |
+          if [ -f iOS/Welldone.xcodeproj/project.pbxproj ]; then
+            echo 'WELLDONE_DIRECTORY=.' >> "$GITHUB_ENV"
+          elif [ -f Welldone-project.zip ]; then
+            python3 -m zipfile -e Welldone-project.zip _welldone_source
+            test -f _welldone_source/Welldone/iOS/Welldone.xcodeproj/project.pbxproj
+            echo 'WELLDONE_DIRECTORY=_welldone_source/Welldone' >> "$GITHUB_ENV"
+          else
+            echo 'Brak źródeł: wgraj foldery projektu lub Welldone-project.zip.' >&2
+            exit 1
+          fi
+
+      - name: Sprawdź strukturę projektu
+        working-directory: ${{ env.WELLDONE_DIRECTORY }}
+        run: node scripts/verify-project.mjs
+
+      - name: Przetestuj i zbuduj aplikację
+        working-directory: ${{ env.WELLDONE_DIRECTORY }}
+        run: bash scripts/build-ios.sh
+
+      - name: Sprawdź kompletność plików do pobrania
+        working-directory: ${{ env.WELLDONE_DIRECTORY }}
+        run: |
+          test -s build/Welldone-do-podpisania.ipa
+          test -s build/Welldone-entitlements.plist
+          test -s build/Welldone-expected.entitlements
+
+      - name: Zapisz IPA do podpisania na Windows
+        uses: actions/upload-artifact@v7
+        with:
+          name: Welldone-na-iPhone
+          path: |
+            ${{ env.WELLDONE_DIRECTORY }}/build/Welldone-do-podpisania.ipa
+            ${{ env.WELLDONE_DIRECTORY }}/build/Welldone-entitlements.plist
+            ${{ env.WELLDONE_DIRECTORY }}/build/Welldone-expected.entitlements
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+      - name: Zapisz raporty kompilacji i testów
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Welldone-raporty
+          path: |
+            ${{ env.WELLDONE_DIRECTORY }}/build/*.log
+            ${{ env.WELLDONE_DIRECTORY }}/build/*.xcresult
+          if-no-files-found: ignore
+          retention-days: 1
